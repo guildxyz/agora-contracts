@@ -3,12 +3,13 @@ pragma solidity 0.8.7;
 
 import "./token/IAgoraToken.sol";
 import "@openzeppelin/contracts/access/Ownable.sol";
+import "@openzeppelin/contracts/security/ReentrancyGuard.sol";
 
-/// @title The central contract of agora.space, keeping track of the community member limits and distributing rewards
-contract AgoraBank is Ownable {
+/// @title Central contract of agora.space, tracking community member limits and distributing rewards
+contract AgoraBank is Ownable, ReentrancyGuard {
     address public immutable agoAddress;
-    uint256 public rewardPerBlock = 100000000000000000; // 0.1 AGO by default
-    uint256 public lockInterval = 586868; // by default around 90 days with 13.25s block time
+    uint256 public rewardPerBlock = 100_000_000_000_000_000; // 0.1 AGO by default
+    uint256 public lockInterval = 586_868; // ≈ 90 days with ~13.25s block time
     uint256 public totalStakes;
 
     struct StakeItem {
@@ -16,7 +17,9 @@ contract AgoraBank is Ownable {
         uint128 lockExpires;
         uint128 countRewardsFrom;
     }
-    mapping(uint256 => mapping(address => StakeItem)) public stakes; // communityId -> user -> stake
+
+    // communityId -> user -> stake
+    mapping(uint256 => mapping(address => StakeItem)) public stakes;
 
     event Deposit(uint256 indexed communityId, address indexed wallet, uint256 amount);
     event Withdraw(uint256 indexed communityId, address indexed wallet, uint256 amount);
@@ -25,92 +28,126 @@ contract AgoraBank is Ownable {
 
     error StakeNotExpired();
 
-    /// @notice Sets the address of the token minted for staking
+    /// @notice Sets the address of the token used for staking and rewards
     constructor(address _agoAddress) {
         agoAddress = _agoAddress;
     }
 
-    /// @notice Stakes AGO token and registers it. Claims rewards automatically
-    /// @param _communityId The community's id, to which the stake will belong to
-    /// @param _amount The amount to stake.
-    function deposit(uint256 _communityId, uint256 _amount) external {
-        // Claim rewards in the community
-        uint256[] memory communityArray = new uint256[](1);
+    /// @notice Stake AGO tokens into a community; claims rewards automatically
+    /// @param _communityId Community ID to stake into
+    /// @param _amount Amount to stake
+    function deposit(uint256 _communityId, uint256 _amount) external nonReentrant {
+        require(_amount > 0, "Amount=0");
+
+        // Claim rewards for this community before state changes
+        uint256;
         communityArray[0] = _communityId;
         claimReward(communityArray);
-        // Register the stake details
-        stakes[_communityId][msg.sender].amount += _amount;
-        stakes[_communityId][msg.sender].lockExpires = uint128(block.number + lockInterval);
-        totalStakes += _amount;
-        // Actually get the tokens
+
+        // Pull tokens first (checks-effects-interactions)
         IAgoraToken(agoAddress).transferFrom(msg.sender, address(this), _amount);
+
+        // Update stake details
+        StakeItem storage s = stakes[_communityId][msg.sender];
+        s.amount += _amount;
+        s.lockExpires = uint128(block.number + lockInterval);
+
+        totalStakes += _amount;
+
         emit Deposit(_communityId, msg.sender, _amount);
     }
 
-    /// @notice Withdraws a certain amount of staked tokens if the timelock expired. Claims rewards automatically
-    /// @param _communityId The community's id, to which the stake belongs
-    /// @param _amount The amount to unstake
-    function withdraw(uint256 _communityId, uint256 _amount) external {
+    /// @notice Withdraw staked tokens after the timelock expires; claims rewards automatically
+    /// @param _communityId Community ID where the stake exists
+    /// @param _amount Amount to withdraw
+    function withdraw(uint256 _communityId, uint256 _amount) external nonReentrant {
+        require(_amount > 0, "Amount=0");
+
         StakeItem storage stakeData = stakes[_communityId][msg.sender];
-        // Test timelock
+
+        // Timelock check
         if (stakeData.lockExpires >= block.number) revert StakeNotExpired();
-        // Claim rewards in the community
-        uint256[] memory communityArray = new uint256[](1);
+
+        // Claim rewards for this community before changing stake
+        uint256;
         communityArray[0] = _communityId;
         claimReward(communityArray);
-        // Modify tne stake details
-        stakeData.amount -= _amount; // Will revert if the user tries to withdraw more than staked
+
+        // Adjust stake (will revert on underflow if withdrawing more than staked)
+        stakeData.amount -= _amount;
         totalStakes -= _amount;
-        // Actually send the withdraw amount
+
+        // Transfer tokens out
         IAgoraToken(agoAddress).transfer(msg.sender, _amount);
+
         emit Withdraw(_communityId, msg.sender, _amount);
     }
 
-    /// @notice Mints the reward for the sender based on the stakes in an array of communities
-    /// @dev The rewards will be calculated from the current block in these communities on the next call
-    /// @param _communityIds An array of those communities' id's, where the staking reward should be claimed
-    function claimReward(uint256[] memory _communityIds) public {
-        uint256 userStakes;
-        uint256 elapsedBlocks;
+    /// @notice Mint rewards for the sender based on stakes across communities
+    /// @dev Rewards from the current block are counted starting from the *next* call
+    /// @param _communityIds Array of community IDs where rewards should be claimed
+    function claimReward(uint256[] memory _communityIds) public nonReentrant {
+        uint256 weightedBlocks; // sum over communities: (elapsedBlocks_i * stake_i)
+
         for (uint256 i = 0; i < _communityIds.length; i++) {
-            uint256 stakeInCommunity = stakes[_communityIds[i]][msg.sender].amount;
-            if (stakeInCommunity > 0) {
-                userStakes += stakeInCommunity;
-                elapsedBlocks += block.number - stakes[_communityIds[i]][msg.sender].countRewardsFrom;
+            StakeItem storage s = stakes[_communityIds[i]][msg.sender];
+            uint256 staked = s.amount;
+
+            // Only accrue if user has stake in this community
+            if (staked > 0) {
+                uint256 last = uint256(s.countRewardsFrom);
+                uint256 elapsed = (last == 0) ? 0 : (block.number - last);
+                // On the very first claim for a stake, last may be 0; we treat it as no elapsed accrual
+                weightedBlocks += (elapsed * staked);
             }
-            stakes[_communityIds[i]][msg.sender].countRewardsFrom = uint128(block.number);
+
+            // Start counting from the current block going forward
+            s.countRewardsFrom = uint128(block.number);
         }
-        if (userStakes > 0)
-            IAgoraToken(agoAddress).mint(msg.sender, (elapsedBlocks * rewardPerBlock * userStakes) / totalStakes);
+
+        if (weightedBlocks > 0 && totalStakes > 0) {
+            uint256 reward = (weightedBlocks * rewardPerBlock) / totalStakes;
+            if (reward > 0) {
+                IAgoraToken(agoAddress).mint(msg.sender, reward);
+            }
+        }
+
         emit RewardClaimed(_communityIds, msg.sender);
     }
 
-    /// @notice Changes the amount of AGO to be minted per block as a reward
-    /// @param _rewardAmount The amount of AGO in wei
+    /// @notice Change the AGO amount minted per block as a reward
+    /// @param _rewardAmount Amount of AGO in wei
     function changeRewardPerBlock(uint256 _rewardAmount) external onlyOwner {
         rewardPerBlock = _rewardAmount;
         emit RewardChanged(_rewardAmount);
     }
 
-    /// @notice Changes the number of blocks the stakes will be locked for
-    /// @param _blocks The number of blocks
+    /// @notice Change the lock duration in blocks
+    /// @param _blocks Number of blocks to lock newly deposited stakes
     function changeTimelockInterval(uint256 _blocks) external onlyOwner {
         lockInterval = _blocks;
     }
 
-    /// @notice Calculates the reward for the sender based on the stakes in an array of communities
-    /// @dev The same logic as in claimReward
-    /// @param _communityIds An array of those communities' id's, where the staking reward should be calculated
+    /// @notice View-only reward calculation for the sender across communities
+    /// @dev Mirrors the weighted logic used in {claimReward}
+    /// @param _communityIds Array of community IDs to include in the calculation
     function getReward(uint256[] calldata _communityIds) external view returns (uint256) {
-        uint256 userStakes;
-        uint256 elapsedBlocks;
+        uint256 weightedBlocks; // sum over communities: (elapsedBlocks_i * stake_i)
+
         for (uint256 i = 0; i < _communityIds.length; i++) {
-            uint256 stakeInCommunity = stakes[_communityIds[i]][msg.sender].amount;
-            if (stakeInCommunity > 0) {
-                userStakes += stakeInCommunity;
-                elapsedBlocks += block.number - stakes[_communityIds[i]][msg.sender].countRewardsFrom;
+            StakeItem storage s = stakes[_communityIds[i]][msg.sender];
+            uint256 staked = s.amount;
+
+            if (staked > 0) {
+                uint256 last = uint256(s.countRewardsFrom);
+                if (last != 0 && block.number > last) {
+                    uint256 elapsed = block.number - last;
+                    weightedBlocks += (elapsed * staked);
+                }
             }
         }
-        return (elapsedBlocks * rewardPerBlock * userStakes) / totalStakes;
+
+        if (weightedBlocks == 0 || totalStakes == 0) return 0;
+        return (weightedBlocks * rewardPerBlock) / totalStakes;
     }
 }
