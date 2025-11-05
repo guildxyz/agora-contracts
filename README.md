@@ -1,27 +1,28 @@
-# Agora Space smart contracts
+# Agora Space Smart Contracts
 
-The smart contracts in this repository are being used by [agora.space](https://agora.space).  
-The Agora Space contract provides a way to lock tokens for a period of time. Agora Tokens are minted in exchange for the deposited assets that can be swapped back again after their timelock has expired. A detailed article written about the timelock implementation is available [here](https://github.com/zgendao/agora.space/wiki/Timelock-implementation-possibilities-in-smart-contracts).  
-The Agora Space Factory contract is able to deploy Agora Space and Agora Token contracts in a single transaction, just by specifying the community's token.  
-The Agora Bank contract provides a way to stake tokens in order to extend a community's space's capacity. Agora Member Tokens are minted in exchange. Rewards are distributed proportionately per block.
+The smart contracts in this repository are used by [agora.space](https://agora.space).
+
+- **Agora Space** enables locking tokens for a period of time. In exchange for the deposited assets, **Agora Tokens** are minted and can be redeemed after the timelock expires. A detailed write-up on timelock design choices is available [here](https://github.com/zgendao/agora.space/wiki/Timelock-implementation-possibilities-in-smart-contracts).
+- **Agora Space Factory** can deploy both an Agora Space and its Agora Token in a single transaction by specifying the community token.
+- **Agora Bank** lets users stake tokens to extend a community space’s capacity. **Agora Member Tokens** are minted for stakers, and rewards are distributed proportionally per block.
+
+---
 
 ## Requirements
 
-To run the project you need:
+To run the project, you’ll need:
 
-- [Node.js 12.x](https://nodejs.org/download/release/latest-v12.x) development environment.
-- [Truffle](https://www.trufflesuite.com/truffle) for compiling, deploying and testing.
-- (optional) Local [Ganache](https://www.trufflesuite.com/ganache) environment installed with `npm install -g ganache-cli` for local testing.
-- (optional) A file named `.env`
+- **Node.js 12.x** — [Download](https://nodejs.org/download/release/latest-v12.x)  
+- **Truffle** — Compile, deploy, and test smart contracts  
+- *(Optional)* **Ganache** — Local testing (`npm install -g ganache-cli`)  
+- *(Optional)* **.env** file
 
-Your `.env` file should contain any of the following:
+**.env variables (any of the following):**
+```bash
+MNEMONIC='your 12 word seed'               # MetaMask seed phrase for deployments
+INFURA_ID='your-infura-project-id'         # Infura project ID for Ethereum networks
+ETHERSCAN_API_KEY='your-etherscan-api-key' # For contract verification
 
-- Your 12-word MetaMask seedphrase for deploying.
-  `MNEMONIC='seedphrase'`
-- Your [Infura](https://infura.io) project ID for deploying to Ethereum networks.
-  `INFURA_ID='id'`
-- Your API keys for verification.
-  `ETHERSCAN_API_KEY='api key'`
 
 ## Before deployment
 
