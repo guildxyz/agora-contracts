@@ -34,6 +34,7 @@ contract AgoraBank is Ownable {
     /// @param _communityId The community's id, to which the stake will belong to
     /// @param _amount The amount to stake.
     function deposit(uint256 _communityId, uint256 _amount) external {
+        require(_amount > 0, "Amount must be > 0");
         // Claim rewards in the community
         uint256[] memory communityArray = new uint256[](1);
         communityArray[0] = _communityId;
